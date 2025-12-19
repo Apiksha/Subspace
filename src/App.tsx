@@ -19,6 +19,9 @@ function App() {
     !localStorage.getItem("deepgramApiKey")
   );
   const [history, setHistory] = useState<string[]>([]);
+  const [theme, setTheme] = useState<"light" | "dark">(
+    () => (localStorage.getItem("theme") as "light" | "dark") || "dark"
+  );
 
   // Initialize Deepgram service when API key changes
   useEffect(() => {
@@ -28,6 +31,15 @@ function App() {
       setShowApiKeyInput(false);
     }
   }, [apiKey]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("theme", theme);
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  };
 
   const handleSaveApiKey = () => {
     if (apiKey.trim()) {
@@ -143,9 +155,36 @@ function App() {
   return (
     <div className="app">
       <div className="container">
+        <div className="top-bar">
+          <div className="brand">
+            <div className="logo-mark">WF</div>
+            <div>
+              <h1>Wispr Flow</h1>
+              <p className="subtitle">Voice-to-Text Transcription</p>
+            </div>
+          </div>
+          <div className="top-actions">
+            <div className="pill" title={apiKey ? "API key saved" : "API key required"}>
+              {apiKey ? "API key saved" : "API key needed"}
+            </div>
+            <button
+              onClick={toggleTheme}
+              className="theme-toggle"
+              aria-label="Toggle light or dark mode"
+            >
+              {theme === "dark" ? "🌞 Light" : "🌙 Dark"}
+            </button>
+          </div>
+        </div>
+
         <header className="header">
-          <h1>🎙️ Wispr Flow</h1>
-          <p className="subtitle">Voice-to-Text Transcription</p>
+          <h1>Capture ideas with your voice</h1>
+          <p className="subtitle">Press to record, speak, then copy or revisit your transcripts.</p>
+          <div className="tips-grid">
+            <div className="tip-card">🎤 Tip: Hold the mic close and speak clearly for best accuracy.</div>
+            <div className="tip-card">🔑 Your Deepgram key is stored locally in the browser.</div>
+            <div className="tip-card">📋 Copy final or interim text with a single click.</div>
+          </div>
         </header>
 
         {showApiKeyInput && (
@@ -175,6 +214,12 @@ function App() {
 
         {error && <div className="error-message">{error}</div>}
 
+        <div className="status-row">
+          <div className="pill">{isRecording ? "Recording live" : "Idle"}</div>
+          {isConnecting && <div className="pill">Connecting to Deepgram…</div>}
+          {transcription && <div className="pill">Transcript ready</div>}
+        </div>
+
         <div className="main-content">
           <div className="recording-section">
             <div className={`record-button-container ${isRecording ? "recording" : ""}`}>
@@ -184,11 +229,27 @@ function App() {
                   disabled={isConnecting || !apiKey}
                   className="record-button"
                 >
-                  {isConnecting ? "Connecting..." : "🎙️ Push to Talk"}
+                  <div className="record-face">
+                    <span className="record-icon">{isConnecting ? "⏳" : "🎙️"}</span>
+                    <div className="record-text">
+                      <span className="record-title">
+                        {isConnecting ? "Connecting" : "Push to Talk"}
+                      </span>
+                      <span className="record-sub">
+                        {isConnecting ? "Starting stream" : "Tap to start"}
+                      </span>
+                    </div>
+                  </div>
                 </button>
               ) : (
                 <button onClick={stopRecording} className="record-button recording-active">
-                  ⏹️ Stop
+                  <div className="record-face">
+                    <span className="record-icon">⏹️</span>
+                    <div className="record-text">
+                      <span className="record-title">Stop</span>
+                      <span className="record-sub">Save transcript</span>
+                    </div>
+                  </div>
                 </button>
               )}
             </div>
@@ -219,14 +280,16 @@ function App() {
             </div>
           )}
 
-          {history.length > 0 && (
-            <div className="history-section">
-              <div className="history-header">
-                <h2>History</h2>
-                <button onClick={clearHistory} className="btn btn-danger">
-                  Clear
-                </button>
-              </div>
+          <div className="history-section">
+            <div className="history-header">
+              <h2>History</h2>
+              <button onClick={clearHistory} className="btn btn-danger">
+                Clear
+              </button>
+            </div>
+            {history.length === 0 ? (
+              <div className="empty-state">No transcripts yet. Record something and it will appear here.</div>
+            ) : (
               <div className="history-list">
                 {history.map((item, index) => (
                   <div key={index} className="history-item">
@@ -241,8 +304,8 @@ function App() {
                   </div>
                 ))}
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {apiKey && (
