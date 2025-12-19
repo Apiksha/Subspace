@@ -1,0 +1,265 @@
+import { useRef, useState, useEffect } from "react";
+import { AudioRecorder } from "./services/audioRecorder";
+import { DeepgramService, type TranscriptionResult } from "./services/deepgramService";
+import "./App.css";
+
+function App() {
+  const recorderRef = useRef<AudioRecorder | null>(null);
+  const deepgramRef = useRef<DeepgramService | null>(null);
+
+  const [isRecording, setIsRecording] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(false);
+  const [transcription, setTranscription] = useState<string>("");
+  const [interimTranscription, setInterimTranscription] = useState<string>("");
+  const [error, setError] = useState<string>("");
+  const [apiKey, setApiKey] = useState<string>(
+    localStorage.getItem("deepgramApiKey") || ""
+  );
+  const [showApiKeyInput, setShowApiKeyInput] = useState<boolean>(
+    !localStorage.getItem("deepgramApiKey")
+  );
+  const [history, setHistory] = useState<string[]>([]);
+
+  // Initialize Deepgram service when API key changes
+  useEffect(() => {
+    if (apiKey) {
+      deepgramRef.current = new DeepgramService(apiKey);
+      localStorage.setItem("deepgramApiKey", apiKey);
+      setShowApiKeyInput(false);
+    }
+  }, [apiKey]);
+
+  const handleSaveApiKey = () => {
+    if (apiKey.trim()) {
+      setShowApiKeyInput(false);
+    } else {
+      setError("API key cannot be empty");
+    }
+  };
+
+  const startRecording = async () => {
+    setError("");
+    setTranscription("");
+    setInterimTranscription("");
+
+    if (!apiKey) {
+      setError("Please provide a Deepgram API key");
+      setShowApiKeyInput(true);
+      return;
+    }
+
+    try {
+      setIsConnecting(true);
+
+      // Initialize recorder
+      recorderRef.current = new AudioRecorder();
+
+      // Initialize Deepgram connection
+      deepgramRef.current = new DeepgramService(apiKey);
+
+      await deepgramRef.current.connect(
+        (result: TranscriptionResult) => {
+          if (result.isFinal) {
+            setTranscription((prev) => (prev ? prev + " " + result.text : result.text));
+            setInterimTranscription("");
+          } else {
+            setInterimTranscription(result.text);
+          }
+        },
+        (error: Error) => {
+          const msg = error.message;
+          console.error("Connection error:", msg);
+          
+          // Provide specific helpful messages
+          if (msg.includes("too short")) {
+            setError("Invalid API key. Make sure you copied the entire secret from Deepgram Console.");
+            setShowApiKeyInput(true);
+          } else if (msg.includes("WebSocket error")) {
+            setError("Connection failed. Check: 1) API key is correct, 2) Internet connection, 3) Key hasn't been revoked");
+            setShowApiKeyInput(true);
+          } else if (msg.includes("401") || msg.includes("unauthorized")) {
+            setError("Unauthorized - API key is invalid or expired. Get a new one from console.deepgram.com");
+            setShowApiKeyInput(true);
+          } else {
+            setError(msg || "Connection failed. Please check your API key and try again.");
+            setShowApiKeyInput(true);
+          }
+          console.error("Deepgram error:", error);
+        },
+        () => {
+          setIsConnecting(false);
+        }
+      );
+
+      // Start recording
+      await recorderRef.current.start((pcm16Data: Uint8Array) => {
+        deepgramRef.current?.sendAudio(pcm16Data);
+      });
+
+      setIsRecording(true);
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      setError(errorMsg);
+      setIsConnecting(false);
+      console.error("Recording error:", err);
+    }
+  };
+
+  const stopRecording = async () => {
+    try {
+      // Stop recorder
+      recorderRef.current?.stop();
+      recorderRef.current = null;
+
+      // Finalize Deepgram connection
+      await deepgramRef.current?.finalize();
+      deepgramRef.current?.disconnect();
+
+      // Save transcription to history
+      const finalText = transcription || interimTranscription;
+      if (finalText) {
+        setHistory((prev) => [...prev, finalText]);
+        setTranscription(finalText);
+      }
+      setInterimTranscription("");
+
+      setIsRecording(false);
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      setError(errorMsg);
+      console.error("Stop recording error:", err);
+    }
+  };
+
+  const copyToClipboard = (text: string) => {
+    navigator.clipboard.writeText(text);
+    setError(""); // Clear error to show success feedback
+  };
+
+  const clearHistory = () => {
+    setHistory([]);
+  };
+
+  return (
+    <div className="app">
+      <div className="container">
+        <header className="header">
+          <h1>🎙️ Wispr Flow</h1>
+          <p className="subtitle">Voice-to-Text Transcription</p>
+        </header>
+
+        {showApiKeyInput && (
+          <div className="api-key-section">
+            <h2>Setup Deepgram API Key</h2>
+            <p>
+              Get your free API key from{" "}
+              <a href="https://console.deepgram.com" target="_blank" rel="noopener noreferrer">
+                Deepgram Console
+              </a>
+            </p>
+            <div className="input-group">
+              <input
+                type="password"
+                placeholder="Enter your Deepgram API key"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                onKeyPress={(e) => e.key === "Enter" && handleSaveApiKey()}
+                className="api-input"
+              />
+              <button onClick={handleSaveApiKey} className="btn btn-primary">
+                Save API Key
+              </button>
+            </div>
+          </div>
+        )}
+
+        {error && <div className="error-message">{error}</div>}
+
+        <div className="main-content">
+          <div className="recording-section">
+            <div className={`record-button-container ${isRecording ? "recording" : ""}`}>
+              {!isRecording ? (
+                <button
+                  onClick={startRecording}
+                  disabled={isConnecting || !apiKey}
+                  className="record-button"
+                >
+                  {isConnecting ? "Connecting..." : "🎙️ Push to Talk"}
+                </button>
+              ) : (
+                <button onClick={stopRecording} className="record-button recording-active">
+                  ⏹️ Stop
+                </button>
+              )}
+            </div>
+
+            {isRecording && (
+              <div className="recording-indicator">
+                <div className="pulse"></div>
+                <span>Recording...</span>
+              </div>
+            )}
+          </div>
+
+          {(transcription || interimTranscription) && (
+            <div className="transcription-display">
+              <h2>Transcription</h2>
+              <div className="text-box">
+                <p className="final-text">{transcription}</p>
+                {interimTranscription && (
+                  <p className="interim-text">{interimTranscription}</p>
+                )}
+              </div>
+              <button
+                onClick={() => copyToClipboard(transcription || interimTranscription)}
+                className="btn btn-secondary"
+              >
+                📋 Copy to Clipboard
+              </button>
+            </div>
+          )}
+
+          {history.length > 0 && (
+            <div className="history-section">
+              <div className="history-header">
+                <h2>History</h2>
+                <button onClick={clearHistory} className="btn btn-danger">
+                  Clear
+                </button>
+              </div>
+              <div className="history-list">
+                {history.map((item, index) => (
+                  <div key={index} className="history-item">
+                    <p>{item}</p>
+                    <button
+                      onClick={() => copyToClipboard(item)}
+                      className="copy-btn"
+                      title="Copy to clipboard"
+                    >
+                      📋
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {apiKey && (
+          <button
+            onClick={() => {
+              setShowApiKeyInput(true);
+              setApiKey("");
+              localStorage.removeItem("deepgramApiKey");
+            }}
+            className="btn btn-link"
+          >
+            Change API Key
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default App;
