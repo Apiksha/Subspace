@@ -14,6 +14,8 @@ export class DeepgramService {
   private audioChunks: Uint8Array[] = [];
   private isConnected = false;
   private isRecording = false;
+  private finalizedText = "";
+  private lastFullTranscript = "";
   private onTranscription: ((result: TranscriptionResult) => void) | null = null;
   private onError: ((error: Error) => void) | null = null;
 
@@ -43,6 +45,8 @@ export class DeepgramService {
     this.onTranscription = onTranscription;
     this.onError = onError;
     this.audioChunks = [];
+    this.finalizedText = "";
+    this.lastFullTranscript = "";
     this.isRecording = true;
 
     try {
@@ -81,8 +85,8 @@ export class DeepgramService {
     const audioArray = audioData instanceof ArrayBuffer ? new Uint8Array(audioData) : audioData;
     this.audioChunks.push(audioArray);
 
-    // Transcribe after every 0.5 seconds of accumulated audio
-    if (this.audioChunks.length % 8 === 0) {
+    // Transcribe after every few chunks to get real-time feedback
+    if (this.audioChunks.length % 4 === 0) {
       this.transcribeAudio();
     }
   }
@@ -125,10 +129,8 @@ export class DeepgramService {
       const result = await response.json();
       this.handleMessage(JSON.stringify(result));
 
-      // Keep only recent chunks for context
-      if (this.audioChunks.length > 16) {
-        this.audioChunks = this.audioChunks.slice(-8);
-      }
+      // Keep all chunks to maintain full audio context
+      // This ensures we transcribe the entire audio, not just recent chunks
     } catch (error) {
       console.error("Transcription error:", error);
       const err = error instanceof Error ? error : new Error(String(error));
@@ -158,12 +160,15 @@ export class DeepgramService {
         if (alternatives.length > 0) {
           const transcript = alternatives[0];
           if (transcript.transcript) {
+            const fullText = transcript.transcript.trim();
+            
+            // Send the full text from this transcription event
             const result: TranscriptionResult = {
-              text: transcript.transcript,
-              isFinal: message.is_final ?? !this.isRecording,
+              text: fullText,
+              isFinal: true,
               confidence: transcript.confidence,
             };
-            console.log("Transcription:", result);
+            console.log("Transcription Result (REST):", result);
             this.onTranscription?.(result);
           }
         }
@@ -171,12 +176,24 @@ export class DeepgramService {
         // Handle WebSocket-style response
         const transcript = message.channel?.alternatives?.[0];
         if (transcript?.transcript) {
+          const fullText = transcript.transcript.trim();
+          
+          if (message.is_final === true) {
+            if (fullText && fullText !== this.lastFullTranscript) {
+              this.finalizedText = this.finalizedText ? 
+                this.finalizedText + " " + fullText : fullText;
+              this.lastFullTranscript = fullText;
+            }
+          }
+          
           const result: TranscriptionResult = {
-            text: transcript.transcript,
-            isFinal: message.is_final ?? false,
+            text: this.finalizedText || fullText,
+            isFinal: message.is_final === true,
             confidence: transcript.confidence,
           };
+          console.log("Transcription Result (WebSocket):", result);
           this.onTranscription?.(result);
+          this.lastFullTranscript = fullText;
         }
       } else if (message.type === "Error") {
         const error = new Error(`Deepgram error: ${message.error}`);
@@ -205,6 +222,8 @@ export class DeepgramService {
     this.isRecording = false;
     this.isConnected = false;
     this.audioChunks = [];
+    this.finalizedText = "";
+    this.lastFullTranscript = "";
   }
 
   /**
